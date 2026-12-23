@@ -49,6 +49,7 @@ export interface ServiceRequest {
 }
 
 export interface Proposal {
+  request_title: string | null;
   id: string;
   request_id: string;
   company_id: string;
@@ -78,5 +79,4 @@ export interface Review {
   rating: number;
   comment: string;
   created_at: string;
-  customer?: { full_name: string } | null;
 }

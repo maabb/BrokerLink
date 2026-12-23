@@ -18,7 +18,7 @@ export function HowItWorksSection() {
     <section className="border-y border-espresso-100 bg-espresso-700 py-14">
       <div className="mx-auto max-w-6xl px-4">
         <h2 className="text-center font-display text-3xl font-semibold text-cream-50">How it works</h2>
-        <p className="mx-auto mt-3 max-w-xl text-center text-peach-100">From search to signed deal in three steps.</p>
+        <p className="mx-auto mt-3 max-w-xl text-center text-peach-100">From search to accepted proposal in three steps.</p>
         <div className="mt-10 grid gap-6 md:grid-cols-3">
           {steps.map((s, i) => (
             <div key={s.title} className="rounded-2xl bg-espresso-900/40 p-6">

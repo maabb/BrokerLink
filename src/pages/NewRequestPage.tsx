@@ -1,49 +1,40 @@
-import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { CategorySelect } from '@/components/CategorySelect';
+import { useState } from 'react';
+import { Navigate, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { FileText, Loader2 } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
-import { useAuth } from '@/lib/auth';
-import type { Category } from '@/lib/types';
+import { newSubmission } from '@/lib/submission';
+import type { ServiceRequest } from '@/lib/types';
+import { useAuth } from '@/lib/useAuth';
 
 export function NewRequestPage() {
   const { user, profile, loading: authLoading } = useAuth();
   const navigate = useNavigate();
+  const { search } = useLocation();
+  const [params] = useSearchParams();
 
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [categoryId, setCategoryId] = useState('');
-  const [budget, setBudget] = useState('');
+  const [submission] = useState(() => newSubmission<Pick<ServiceRequest,
+    'title' | 'description' | 'category_id' | 'budget'>>('service_requests', user?.id));
+  const { draft } = submission;
+  const [title, setTitle] = useState(draft?.title ?? '');
+  const [description, setDescription] = useState(draft?.description ?? '');
+  const [categoryId, setCategoryId] = useState(draft?.category_id ?? params.get('category') ?? '');
+  const [budget, setBudget] = useState(String(draft?.budget ?? ''));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    supabase.from('categories').select('*').order('name').then(({ data }) => {
-      setCategories((data as Category[]) ?? []);
-    });
-  }, []);
-
-  useEffect(() => {
-    if (!authLoading && !user) navigate('/login', { state: { from: '/requests/new' } });
-  }, [authLoading, user, navigate]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError('');
+    if (!title.trim()) return setError('Enter a request title.');
     setBusy(true);
     try {
-      const { error: insertErr } = await supabase
-        .from('service_requests')
-        .insert({
-          title,
-          description,
-          category_id: categoryId || null,
-          budget: budget ? Number(budget) : null,
-        })
-        .select('id')
-        .single();
-      if (insertErr) throw insertErr;
-      navigate('/dashboard/requests');
+      await submission.save({
+        title: title.trim(),
+        description,
+        category_id: categoryId,
+        budget: budget ? Number(budget) : null,
+      });
+      navigate('/dashboard', { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
     } finally {
@@ -51,14 +42,16 @@ export function NewRequestPage() {
     }
   }
 
-  if (authLoading || !user) return null;
+  if (authLoading) return null;
+  if (!user) return <Navigate to="/login" state={{ from: '/requests/new' + search }} replace />;
+  if (!profile) return <Navigate to="/register" state={{ from: '/requests/new' + search }} replace />;
 
-  if (profile && profile.role !== 'customer') {
+  if (profile.role !== 'customer') {
     return (
       <div className="mx-auto max-w-md px-4 py-16 text-center">
         <p className="text-lg font-semibold text-espresso-800">Only customers can post service requests</p>
         <p className="mt-2 text-sm text-espresso-500">
-          You are registered as a service provider. Browse open requests from your dashboard instead.
+          Use a customer account to publish a request.
         </p>
       </div>
     );
@@ -73,14 +66,16 @@ export function NewRequestPage() {
           </span>
           <div>
             <h1 className="font-display text-2xl font-semibold text-espresso-900">Post a service request</h1>
-            <p className="text-sm text-espresso-500">Describe what you need — companies will send you proposals</p>
+            <p className="text-sm text-espresso-500">All signed-in providers can see your open request and send proposals.</p>
           </div>
         </div>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+          {draft && <p role="status">We restored your last submission. Retry it to confirm the save or check your dashboard.</p>}
           <div>
-            <label className="block text-sm font-medium text-espresso-700">Title</label>
+            <label htmlFor="request-title" className="block text-sm font-medium text-espresso-700">Title</label>
             <input
+              id="request-title"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               required
@@ -88,25 +83,11 @@ export function NewRequestPage() {
               className="mt-1 w-full rounded-lg border border-espresso-200 bg-cream-50 px-3 py-2 text-sm focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-peach-100"
             />
           </div>
+          <CategorySelect value={categoryId} onChange={setCategoryId} />
           <div>
-            <label className="block text-sm font-medium text-espresso-700">Category</label>
-            <select
-              value={categoryId}
-              onChange={(e) => setCategoryId(e.target.value)}
-              required
-              className="mt-1 w-full rounded-lg border border-espresso-200 bg-cream-50 px-3 py-2 text-sm focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-peach-100"
-            >
-              <option value="">Select a category</option>
-              {categories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-espresso-700">Description</label>
+            <label htmlFor="request-description" className="block text-sm font-medium text-espresso-700">Description</label>
             <textarea
+              id="request-description"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               rows={4}
@@ -115,10 +96,12 @@ export function NewRequestPage() {
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-espresso-700">Budget (optional)</label>
+            <label htmlFor="budget" className="block text-sm font-medium text-espresso-700">Budget (optional)</label>
             <input
+              id="budget"
               type="number"
               min="0"
+              max="9999999999.99"
               step="0.01"
               value={budget}
               onChange={(e) => setBudget(e.target.value)}
@@ -127,7 +110,7 @@ export function NewRequestPage() {
             />
           </div>
 
-          {error && <p className="text-sm text-red-700">{error}</p>}
+          {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
 
           <button
             type="submit"

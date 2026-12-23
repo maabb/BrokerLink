@@ -1,85 +1,120 @@
+import { CategorySelect } from '@/components/CategorySelect';
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { Building2, Loader2, Plus, X } from 'lucide-react';
+import { companyEdits } from '@/lib/companyEdits';
+import { newSubmission } from '@/lib/submission';
 import { supabase } from '@/lib/supabase';
-import { useAuth } from '@/lib/auth';
-import type { Category, Company } from '@/lib/types';
+import { useAuth } from '@/lib/useAuth';
+import type { Company } from '@/lib/types';
 
 export function CompanyFormPage({ mode }: { mode: 'new' | 'edit' }) {
+  const [params] = useSearchParams();
+  const requestedId = mode === 'edit' ? params.get('id') : null;
+  return <CompanyForm key={`${mode}:${requestedId ?? ''}`} mode={mode} requestedId={requestedId} />;
+}
+
+function CompanyForm({ mode, requestedId }: { mode: 'new' | 'edit'; requestedId: string | null }) {
   const { user, profile, loading: authLoading } = useAuth();
   const navigate = useNavigate();
 
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [categoryId, setCategoryId] = useState('');
-  const [city, setCity] = useState('');
-  const [country, setCountry] = useState('');
-  const [website, setWebsite] = useState('');
-  const [numPartners, setNumPartners] = useState('');
-  const [employeesCount, setEmployeesCount] = useState('');
-  const [services, setServices] = useState<string[]>([]);
+  const [submission] = useState(() => mode === 'new' ? newSubmission<Pick<Company,
+    'name' | 'description' | 'category_id' | 'city' | 'country' | 'website' |
+    'num_partners' | 'employees_count' | 'products_services'>>('companies', user?.id) : null);
+  const draft = submission?.draft;
+  const [name, setName] = useState(draft?.name ?? '');
+  const [description, setDescription] = useState(draft?.description ?? '');
+  const [categoryId, setCategoryId] = useState(draft?.category_id ?? '');
+  const [city, setCity] = useState(draft?.city ?? '');
+  const [country, setCountry] = useState(draft?.country ?? '');
+  const [website, setWebsite] = useState(draft?.website ?? '');
+  const [numPartners, setNumPartners] = useState(String(draft?.num_partners ?? ''));
+  const [employeesCount, setEmployeesCount] = useState(String(draft?.employees_count ?? ''));
+  const [services, setServices] = useState<string[]>(draft?.products_services ?? []);
   const [serviceInput, setServiceInput] = useState('');
   const [loadingCompany, setLoadingCompany] = useState(mode === 'edit');
+  const [originalCompany, setOriginalCompany] = useState<Company | null>(null);
+  const [conflict, setConflict] = useState(false);
+  const [companyId, setCompanyId] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const userId = user?.id;
 
   useEffect(() => {
-    supabase.from('categories').select('*').order('name').then(({ data }) => {
-      setCategories((data as Category[]) ?? []);
-    });
-  }, []);
+    if (!authLoading && !user) {
+      const search = requestedId ? `?id=${encodeURIComponent(requestedId)}` : '';
+      navigate('/login', { replace: true, state: { from: `/dashboard/company/${mode}${search}` } });
+    }
+  }, [authLoading, user, navigate, mode, requestedId]);
 
   useEffect(() => {
-    if (!authLoading && !user) navigate('/login', { state: { from: `/dashboard/company/${mode}` } });
-  }, [authLoading, user, navigate, mode]);
-
-  useEffect(() => {
-    if (mode !== 'edit' || !user) return;
+    if (mode !== 'edit' || !userId) return;
+    let alive = true;
     (async () => {
-      const { data } = await supabase.from('companies').select('*').eq('owner_id', user.id).maybeSingle();
+      let query = supabase.from('companies').select('*').eq('owner_id', userId);
+      if (requestedId) query = query.eq('id', requestedId);
+      const { data, error } = await query.order('created_at').order('id').limit(1).maybeSingle();
+      if (!alive) return;
       if (data) {
         const c = data as Company;
+        setOriginalCompany(c);
+        setCompanyId(c.id);
         setName(c.name);
-        setDescription(c.description);
+        setDescription(c.description ?? '');
         setCategoryId(c.category_id ?? '');
-        setCity(c.city);
-        setCountry(c.country);
-        setWebsite(c.website);
+        setCity(c.city ?? '');
+        setCountry(c.country ?? '');
+        setWebsite(c.website ?? '');
         setNumPartners(String(c.num_partners));
         setEmployeesCount(String(c.employees_count));
         setServices(c.products_services ?? []);
+      } else {
+        setError(error && error.code !== '22P02' ? 'Could not load the company profile.' : 'Company profile not found.');
       }
       setLoadingCompany(false);
     })();
-  }, [mode, user]);
+    return () => { alive = false; };
+  }, [mode, requestedId, userId]);
 
   if (authLoading || !user || loadingCompany) return null;
+  if (!profile) return <Navigate to="/register" replace />;
 
-  if (profile && profile.role !== 'provider') {
+  if (profile.role !== 'provider') {
     return (
       <div className="mx-auto max-w-md px-4 py-16 text-center">
         <p className="text-lg font-semibold text-espresso-800">Only service providers have company profiles</p>
-        <p className="mt-2 text-sm text-espresso-500">You are registered as a customer.</p>
       </div>
     );
   }
 
+  if (mode === 'edit' && !companyId) {
+    return <p role="alert" className="mx-auto max-w-md px-4 py-16 text-center">{error}</p>;
+  }
+
   function addService() {
     const v = serviceInput.trim();
-    if (v && !services.includes(v) && services.length < 12) {
-      setServices([...services, v]);
-      setServiceInput('');
-    }
+    if (!v) return setError('Enter a product or service.');
+    if (services.includes(v)) return setError('This service is already listed.');
+    if (services.length >= 12) return setError('List up to 12 products and services.');
+    setError('');
+    setServices([...services, v]);
+    setServiceInput('');
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError('');
+    if (!name.trim()) return setError('Enter a company name.');
+    if (website && !/^https?:\/\//i.test(website)) {
+      return setError('Enter a website starting with https:// or http://.');
+    }
+    const pending = serviceInput.trim();
+    const products = pending && !services.includes(pending) ? [...services, pending] : services;
+    if (products.length > 12) return setError('List up to 12 products and services.');
     setBusy(true);
     try {
       const payload = {
-        name,
+        name: originalCompany?.name === name ? name : name.trim(),
         description,
         category_id: categoryId || null,
         city,
@@ -87,19 +122,26 @@ export function CompanyFormPage({ mode }: { mode: 'new' | 'edit' }) {
         website,
         num_partners: Number(numPartners) || 0,
         employees_count: Number(employeesCount) || 0,
-        products_services: services,
+        products_services: products,
       };
-      if (mode === 'new') {
-        const { error: insertErr } = await supabase.from('companies').insert(payload);
-        if (insertErr) throw insertErr;
+      let savedId = companyId;
+      if (submission) {
+        savedId = await submission.save(payload);
       } else {
-        const { error: updateErr } = await supabase
-          .from('companies')
-          .update(payload)
-          .eq('owner_id', user!.id);
-        if (updateErr) throw updateErr;
+        if (!originalCompany) throw new Error('Company profile not loaded.');
+        const { original, changes } = companyEdits(originalCompany, payload);
+        if (Object.keys(changes).length) {
+          const { data: saved, error: updateErr } = await supabase.rpc('edit_company', {
+            p_id: companyId, p_original: original, p_changes: changes,
+          });
+          if (updateErr) throw new Error(updateErr.message);
+          if (!saved) {
+            setConflict(true);
+            throw new Error('This field was changed elsewhere. Your edits are still here and have not been saved.');
+          }
+        }
       }
-      navigate('/dashboard');
+      navigate(`/dashboard?company=${savedId}`, { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
     } finally {
@@ -125,9 +167,11 @@ export function CompanyFormPage({ mode }: { mode: 'new' | 'edit' }) {
         </div>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+          {draft && <p role="status">We restored your last submission. Retry it to confirm the save or check your dashboard.</p>}
           <div>
-            <label className="block text-sm font-medium text-espresso-700">Company name</label>
+            <label htmlFor="company-name" className="block text-sm font-medium text-espresso-700">Company name</label>
             <input
+              id="company-name"
               value={name}
               onChange={(e) => setName(e.target.value)}
               required
@@ -135,26 +179,12 @@ export function CompanyFormPage({ mode }: { mode: 'new' | 'edit' }) {
             />
           </div>
 
-          <div>
-            <label className="block text-sm font-medium text-espresso-700">Category</label>
-            <select
-              value={categoryId}
-              onChange={(e) => setCategoryId(e.target.value)}
-              required
-              className="mt-1 w-full rounded-lg border border-espresso-200 bg-cream-50 px-3 py-2 text-sm focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-peach-100"
-            >
-              <option value="">Select a category</option>
-              {categories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          <CategorySelect value={categoryId} onChange={setCategoryId} />
 
           <div>
-            <label className="block text-sm font-medium text-espresso-700">What you do</label>
+            <label htmlFor="company-description" className="block text-sm font-medium text-espresso-700">What you do</label>
             <textarea
+              id="company-description"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               rows={4}
@@ -165,16 +195,18 @@ export function CompanyFormPage({ mode }: { mode: 'new' | 'edit' }) {
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-sm font-medium text-espresso-700">City</label>
+              <label htmlFor="city" className="block text-sm font-medium text-espresso-700">City</label>
               <input
+                id="city"
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-espresso-200 bg-cream-50 px-3 py-2 text-sm focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-peach-100"
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-espresso-700">Country</label>
+              <label htmlFor="country" className="block text-sm font-medium text-espresso-700">Country</label>
               <input
+                id="country"
                 value={country}
                 onChange={(e) => setCountry(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-espresso-200 bg-cream-50 px-3 py-2 text-sm focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-peach-100"
@@ -184,20 +216,24 @@ export function CompanyFormPage({ mode }: { mode: 'new' | 'edit' }) {
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-sm font-medium text-espresso-700">Number of partners</label>
+              <label htmlFor="partners" className="block text-sm font-medium text-espresso-700">Number of partners</label>
               <input
+                id="partners"
                 type="number"
                 min="0"
+                max="2147483647"
                 value={numPartners}
                 onChange={(e) => setNumPartners(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-espresso-200 bg-cream-50 px-3 py-2 text-sm focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-peach-100"
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-espresso-700">Employees</label>
+              <label htmlFor="employees" className="block text-sm font-medium text-espresso-700">Employees</label>
               <input
+                id="employees"
                 type="number"
                 min="0"
+                max="2147483647"
                 value={employeesCount}
                 onChange={(e) => setEmployeesCount(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-espresso-200 bg-cream-50 px-3 py-2 text-sm focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-peach-100"
@@ -206,8 +242,9 @@ export function CompanyFormPage({ mode }: { mode: 'new' | 'edit' }) {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-espresso-700">Website (optional)</label>
+            <label htmlFor="website" className="block text-sm font-medium text-espresso-700">Website (optional)</label>
             <input
+              id="website"
               type="url"
               value={website}
               onChange={(e) => setWebsite(e.target.value)}
@@ -217,9 +254,10 @@ export function CompanyFormPage({ mode }: { mode: 'new' | 'edit' }) {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-espresso-700">Products &amp; services</label>
+            <label htmlFor="service" className="block text-sm font-medium text-espresso-700">Products &amp; services</label>
             <div className="mt-1 flex gap-2">
               <input
+                id="service"
                 value={serviceInput}
                 onChange={(e) => setServiceInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -233,6 +271,7 @@ export function CompanyFormPage({ mode }: { mode: 'new' | 'edit' }) {
               />
               <button
                 type="button"
+                aria-label="Add service"
                 onClick={addService}
                 className="shrink-0 rounded-lg border border-espresso-200 px-3 text-espresso-600 transition hover:bg-peach-50"
               >
@@ -247,7 +286,7 @@ export function CompanyFormPage({ mode }: { mode: 'new' | 'edit' }) {
                     className="flex items-center gap-1 rounded-full bg-peach-100 px-3 py-1 text-xs font-medium text-espresso-700"
                   >
                     {s}
-                    <button type="button" onClick={() => setServices(services.filter((x) => x !== s))}>
+                    <button type="button" aria-label={`Remove ${s}`} onClick={() => setServices(services.filter((x) => x !== s))}>
                       <X size={12} />
                     </button>
                   </span>
@@ -256,7 +295,12 @@ export function CompanyFormPage({ mode }: { mode: 'new' | 'edit' }) {
             )}
           </div>
 
-          {error && <p className="text-sm text-red-700">{error}</p>}
+          {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+          {conflict && (
+            <button type="button" className="text-sm underline" onClick={() => window.location.reload()}>
+              Discard my edits and reload the saved profile
+            </button>
+          )}
 
           <button
             type="submit"

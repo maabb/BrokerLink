@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { memo, useCallback, useEffect, useState } from 'react';
+import { searchTerms } from '@/lib/pages';
+import { pageSize, usePagedRows } from '@/lib/usePagedRows';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { Building2, MapPin, Search, TrendingUp, Users } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import type { Category, Company } from '@/lib/types';
@@ -9,54 +11,46 @@ import { HowItWorksSection } from '@/components/home/HowItWorksSection';
 import { ForCustomersSection } from '@/components/home/ForCustomersSection';
 import { ForProvidersSection } from '@/components/home/ForProvidersSection';
 
+const MarketplaceGuide = memo(function MarketplaceGuide() {
+  return (
+    <>
+      <HowItWorksSection />
+      <ForCustomersSection />
+      <ForProvidersSection />
+    </>
+  );
+});
+
 export function BrowsePage() {
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [companies, setCompanies] = useState<Company[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [query, setQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<string>('');
-  const showResults = Boolean(selectedCategory) || query.trim().length > 0;
+  const [categories, setCategories] = useState<Pick<Category, 'id' | 'icon' | 'name'>[]>([]);
+  const [categoryError, setCategoryError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [params, setParams] = useSearchParams();
+  const { hash, search } = useLocation();
+  const query = params.get('q') ?? '';
+  const selectedCategory = params.get('category') ?? '';
+
+  function setFilter(key: string, value: string) {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next, { replace: true });
+  }
 
   useEffect(() => {
-    let alive = true;
-    setLoading(true);
-    (async () => {
-      const [catRes, compRes] = await Promise.all([
-        supabase.from('categories').select('*').order('name'),
-        supabase
-          .from('companies')
-          .select('*, category:categories(name, slug, icon)')
-          .order('deal_count', { ascending: false })
-          .limit(100),
-      ]);
-      if (!alive) return;
-      setCategories((catRes.data as Category[]) ?? []);
-      setCompanies((compRes.data as Company[]) ?? []);
-      setLoading(false);
-    })();
-    return () => {
-      alive = false;
-    };
-  }, []);
+    if (hash === '#results') document.getElementById('results')?.scrollIntoView();
+  }, [hash, categories]);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return companies.filter((c) => {
-      if (selectedCategory && c.category_id !== selectedCategory) return false;
-      if (!q) return true;
-      const hay = [
-        c.name,
-        c.description,
-        c.city,
-        c.country,
-        ...(c.products_services ?? []),
-        c.category?.name ?? '',
-      ]
-        .join(' ')
-        .toLowerCase();
-      return q.split(/\s+/).every((word) => hay.includes(word));
-    });
-  }, [companies, query, selectedCategory]);
+  useEffect(() => {
+    const controller = new AbortController();
+    supabase.from('categories').select('id, icon, name').order('name')
+      .abortSignal(controller.signal).then(({ data, error }) => {
+        if (controller.signal.aborted) return;
+        setCategoryError(Boolean(error));
+        setCategories(data ?? []);
+      });
+    return () => controller.abort();
+  }, [attempt]);
 
   return (
     <div>
@@ -70,46 +64,46 @@ export function BrowsePage() {
             Find the right company for the job
           </h1>
           <p className="mx-auto mt-4 max-w-2xl leading-relaxed text-espresso-500">
-            Browse verified service providers, compare real customer reviews, and get proposals — all in one place.
+            Browse service providers, compare real customer reviews, and get proposals — all in one place.
           </p>
-          <div className="mx-auto mt-8 flex max-w-2xl items-center gap-2 rounded-full border border-espresso-200 bg-cream-50 p-2 shadow-sm">
+          <form onSubmit={(event) => {
+            event.preventDefault();
+            document.getElementById('results')?.scrollIntoView({ behavior: 'smooth' });
+          }} className="mx-auto mt-8 flex max-w-2xl items-center gap-2 rounded-full border border-espresso-200 bg-cream-50 p-2 shadow-sm">
             <Search size={20} className="ml-2 shrink-0 text-espresso-400" />
             <input
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              aria-label="Search companies"
+              onChange={(e) => setFilter('q', e.target.value)}
               placeholder="Search for software, architecture, office rental..."
-              className="w-full bg-transparent py-2 text-sm text-espresso-900 placeholder:text-espresso-400 focus:outline-none"
+              className="min-w-0 w-full bg-transparent py-2 text-sm text-espresso-900 placeholder:text-espresso-400 focus:outline-none"
             />
             <button
-              type="button"
-              onClick={() => {
-                const el = document.getElementById('results');
-                el?.scrollIntoView({ behavior: 'smooth' });
-              }}
+              type="submit"
               className="shrink-0 rounded-full bg-amber-400 px-5 py-2.5 text-sm font-semibold text-espresso-700 transition hover:-translate-y-px hover:bg-amber-300"
             >
               Search
             </button>
-          </div>
+          </form>
         </div>
       </section>
 
-      {/* How it works */}
-      <HowItWorksSection />
-
-      {/* For customers */}
-      <ForCustomersSection />
-
-      {/* For providers */}
-      <ForProvidersSection />
+      <MarketplaceGuide />
 
       {/* Category chips */}
-      <section className="mx-auto max-w-6xl px-4 pt-8">
+      <section id="results" className="mx-auto max-w-6xl scroll-mt-20 px-4 pt-8">
+        {categoryError && (
+          <p role="alert" className="mb-3 text-sm text-espresso-700">
+            Could not load categories.{' '}
+            <button type="button" className="underline" onClick={() => setAttempt((n) => n + 1)}>Try again</button>
+          </p>
+        )}
         <div className="flex flex-wrap gap-2">
           {categories.map((cat) => (
             <button
               key={cat.id}
-              onClick={() => setSelectedCategory(cat.id)}
+              aria-pressed={selectedCategory === cat.id}
+              onClick={() => setFilter('category', selectedCategory === cat.id ? '' : cat.id)}
               className={`flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-medium transition ${
                 selectedCategory === cat.id
                   ? 'bg-espresso-700 text-cream-50 shadow-sm'
@@ -123,50 +117,73 @@ export function BrowsePage() {
         </div>
       </section>
 
-      {/* Results */}
-      {showResults ? (
-      <section id="results" className="mx-auto max-w-6xl scroll-mt-20 px-4 py-8">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="font-display text-xl font-semibold text-espresso-900">Companies for you</h2>
-          <p className="text-sm text-espresso-500">
-            {loading ? 'Loading...' : `${filtered.length} compan${filtered.length === 1 ? 'y' : 'ies'}`}
-          </p>
-        </div>
-        {loading ? (
-          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {[...Array(6)].map((_, i) => (
-              <div key={i} className="h-44 animate-pulse rounded-2xl bg-peach-100" />
-            ))}
-          </div>
-        ) : filtered.length === 0 ? (
-          <div className="mt-6 rounded-2xl border border-dashed border-espresso-200 bg-cream-50 p-12 text-center">
-            <Building2 className="mx-auto h-10 w-10 text-espresso-200" />
-            <p className="mt-3 font-display text-lg font-semibold text-espresso-700">Coming soon</p>
-            <p className="mt-1 text-sm text-espresso-500">New companies are joining — check back shortly.</p>
-          </div>
-        ) : (
-          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {filtered.map((c) => (
-              <CompanyCard key={c.id} company={c} />
-            ))}
-          </div>
-        )}
-      </section>
-      ) : (
-        <section className="mx-auto max-w-6xl px-4 pb-16 pt-4 text-center">
-          <p className="text-sm text-espresso-500">
-            Pick a category above or type in the search bar to see matching companies.
-          </p>
-        </section>
-      )}
+      <CompanyResults key={search} query={query.trim()} category={selectedCategory} search={search} />
     </div>
   );
 }
 
-function CompanyCard({ company }: { company: Company }) {
+const cardFields = 'id, name, description, city, country, deal_count, avg_rating, review_count, num_partners, category:categories(name, slug, icon)';
+type Listing = Pick<Company, 'id' | 'name' | 'description' | 'city' | 'country' | 'deal_count' | 'avg_rating' | 'review_count' | 'num_partners' | 'category'>;
+
+function CompanyResults({ query, category, search }: { query: string; category: string; search: string }) {
+  const fetchPage = useCallback(async ({ offset }: { offset: number }, signal: AbortSignal) => {
+    const options = { count: offset ? undefined : 'exact' as const };
+    const request = query
+      ? supabase.rpc('search_companies', { terms: searchTerms(query) }, options).select(cardFields)
+      : supabase.from('companies').select(cardFields, options);
+    if (category) request.eq('category_id', category);
+    const response = await request.order('deal_count', { ascending: false }).order('id')
+      .range(offset, offset + pageSize).abortSignal(signal);
+    return { ...response, data: response.data as Listing[] | null };
+  }, [query, category]);
+
+  const { rows, total, hasMore, loading, failed, loadMore } = usePagedRows<Listing>(fetchPage, query ? 200 : 0);
+  const filtered = Boolean(query || category);
+
+  return (
+    <section aria-busy={loading} className="mx-auto max-w-6xl scroll-mt-20 px-4 py-8">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="font-display text-xl font-semibold text-espresso-900">Companies for you</h2>
+        <p className="text-sm text-espresso-500">
+          {total === null ? (loading ? 'Loading…' : '') : `${total} compan${total === 1 ? 'y' : 'ies'}`}
+        </p>
+      </div>
+      {loading && !rows.length ? (
+        <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {[...Array(6)].map((_, i) => (
+            <div key={i} className="h-44 animate-pulse rounded-2xl bg-peach-100" />
+          ))}
+        </div>
+      ) : !rows.length && !failed ? (
+        <div className="mt-6 rounded-2xl border border-dashed border-espresso-200 bg-cream-50 p-12 text-center">
+          <Building2 className="mx-auto h-10 w-10 text-espresso-200" />
+          <p className="mt-3 font-display text-lg font-semibold text-espresso-700">{filtered ? 'No matching companies' : 'Coming soon'}</p>
+          <p className="mt-1 text-sm text-espresso-500">{filtered ? 'Try another search or category.' : 'New companies are joining — check back shortly.'}</p>
+        </div>
+      ) : (
+        <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {rows.map((c) => (
+            <CompanyCard key={c.id} company={c} search={search} />
+          ))}
+        </div>
+      )}
+      {filtered && !rows.length && !loading && (
+        <Link to="/#results" className="mt-4 inline-block underline">Clear filters</Link>
+      )}
+      {failed && <p role="alert" className="mt-4 text-red-700">Could not load companies.</p>}
+      {(hasMore || failed) && (
+        <button type="button" disabled={loading} className="mt-4 font-semibold underline" onClick={loadMore}>
+          {failed ? 'Try again' : loading ? 'Loading…' : 'Show more companies'}
+        </button>
+      )}
+    </section>
+  );
+}
+
+function CompanyCard({ company, search }: { company: Listing; search: string }) {
   return (
     <Link
-      to={`/companies/${company.id}`}
+      to={`/companies/${company.id}${search}`}
       className="group flex flex-col rounded-2xl border border-espresso-100 bg-cream-50 p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-peach-300 hover:shadow-md"
     >
       <div className="flex items-start gap-3">

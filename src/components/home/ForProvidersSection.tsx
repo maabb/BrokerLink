@@ -1,3 +1,4 @@
+import { useAuth } from '@/lib/useAuth';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
@@ -14,7 +15,7 @@ const points = [
   {
     icon: Target,
     title: 'Ready-to-buy leads',
-    desc: 'Requests arrive from customers who are actively searching for your category — not cold outreach to people who never asked.',
+    desc: 'Browse open requests across all categories and choose the ones that match your services.',
   },
   {
     icon: Globe,
@@ -34,7 +35,7 @@ const points = [
   {
     icon: BarChart3,
     title: 'Stand out from competitors',
-    desc: 'A complete profile with services, locations, and a strong rating ranks above sparse listings in search results.',
+    desc: 'Customers can find your company by searching for your services and location, then compare ratings.',
   },
 ];
 
@@ -54,6 +55,10 @@ const steps = [
 ];
 
 export function ForProvidersSection() {
+  const { user, profile } = useAuth();
+  const listingPath = !user ? '/register?role=provider'
+    : profile?.role === 'provider' ? '/dashboard/company/new' : null;
+
   return (
     <section id="for-providers" className="scroll-mt-20 border-y border-espresso-100 bg-espresso-700 py-16">
       <div className="mx-auto max-w-6xl px-4">
@@ -77,13 +82,13 @@ export function ForProvidersSection() {
                 </li>
               ))}
             </ul>
-            <Link
-              to="/register"
+            {listingPath && <Link
+              to={listingPath}
               className="mt-7 inline-flex items-center gap-2 rounded-full bg-amber-400 px-6 py-3 text-sm font-semibold text-espresso-700 shadow-sm transition hover:-translate-y-px hover:bg-amber-300"
             >
               <UserPlus size={16} />
               List your company free
-            </Link>
+            </Link>}
           </div>
           <div className="order-1 overflow-hidden rounded-2xl shadow-xl md:order-2">
             <img
@@ -105,16 +110,16 @@ export function ForProvidersSection() {
               <p className="mt-2 text-sm leading-relaxed text-cream-100/90">{b.desc}</p>
             </div>
           ))}
-          <div className="flex flex-col justify-center rounded-2xl bg-amber-400 p-6">
+          {listingPath && <div className="flex flex-col justify-center rounded-2xl bg-amber-400 p-6">
             <p className="font-display text-xl font-semibold text-espresso-900">Your next customer is already searching.</p>
             <Link
-              to="/register"
+              to={listingPath}
               className="mt-4 inline-flex w-fit items-center gap-2 rounded-full bg-espresso-700 px-5 py-2.5 text-sm font-semibold text-cream-50 transition hover:-translate-y-px hover:bg-espresso-900"
             >
               Get started
               <ArrowRight size={16} />
             </Link>
-          </div>
+          </div>}
         </div>
       </div>
     </section>

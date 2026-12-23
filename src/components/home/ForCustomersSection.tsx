@@ -14,13 +14,13 @@ import {
 const benefits = [
   {
     icon: ShieldCheck,
-    title: 'Verified providers only',
-    desc: 'Every company on BrokerLink is reviewed before it appears in search, so you never gamble on an unknown contact.',
+    title: 'Company profiles',
+    desc: 'Compare the services, locations, and websites that companies list on their profiles.',
   },
   {
     icon: Star,
     title: 'Real reviews, real ratings',
-    desc: 'Ratings come from customers who actually completed a deal, not paid promotions. You see the full picture.',
+    desc: 'Only the customer who accepted a proposal can review that deal.',
   },
   {
     icon: BadgeCheck,
@@ -34,13 +34,13 @@ const benefits = [
   },
   {
     icon: Clock,
-    title: 'Fast responses',
-    desc: 'Providers are notified the moment you send a request, and most respond within one business day.',
+    title: 'Proposals in one place',
+    desc: 'Check your dashboard for prices and messages from providers.',
   },
   {
     icon: MapPin,
     title: 'Local and remote',
-    desc: 'Filter by city and country to find providers near you, or work with the best team wherever they are.',
+    desc: 'Search by city and country to find providers near you, or work with the best team wherever they are.',
   },
 ];
 
@@ -70,7 +70,7 @@ const faqs = [
   },
   {
     q: 'What happens after I send a request?',
-    a: 'The companies that match your category are notified immediately. They respond with a proposal, which you can compare against others before committing to anything.',
+    a: 'Your open request appears on the provider dashboard. They respond with a proposal, which you can compare against others before committing to anything.',
   },
   {
     q: 'Can I request something very specific?',
@@ -115,7 +115,7 @@ export function ForCustomersSection() {
           </span>
           <h2 className="mt-4 font-display text-3xl font-semibold text-espresso-900">Hire with confidence, not guesswork</h2>
           <p className="mt-3 leading-relaxed text-espresso-500">
-            Stop picking from a pile of search results. BrokerLink shows you verified providers with honest reviews and a proven history — then lets you hear from several of them before you commit.
+            Stop picking from a pile of search results. BrokerLink shows you company profiles, customer reviews, and deal counts — then lets you hear from several of them before you commit.
           </p>
           <ol className="mt-6 space-y-4">
             {steps.map((s, i) => (

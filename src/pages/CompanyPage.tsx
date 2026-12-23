@@ -1,42 +1,60 @@
-import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import { pageSize, usePagedRows } from '@/lib/usePagedRows';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { Globe, MapPin, Star, TrendingUp, Users } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import type { Company, Review } from '@/lib/types';
 import { CategoryIcon } from '@/lib/categoryIcons';
 import { Stars } from '@/components/Stars';
-import { useAuth } from '@/lib/auth';
+import { useAuth } from '@/lib/useAuth';
+
+type PublicReview = Pick<Review, 'id' | 'rating' | 'comment' | 'created_at'> & { reviewer_name: string | null };
 
 export function CompanyPage() {
   const { id } = useParams<{ id: string }>();
-  const { user } = useAuth();
-  const navigate = useNavigate();
+  return id ? <CompanyDetails key={id} id={id} /> : null;
+}
+
+function CompanyDetails({ id }: { id: string }) {
+  const { user, profile } = useAuth();
+  const { search } = useLocation();
   const [company, setCompany] = useState<Company | null>(null);
-  const [reviews, setReviews] = useState<Review[]>([]);
   const [loading, setLoading] = useState(true);
-  const [notFound, setNotFound] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [counts, setCounts] = useState<number[] | null>(null);
+  const [countsError, setCountsError] = useState(false);
+
+  const fetchReviews = useCallback(({ offset }: { offset: number }, signal: AbortSignal) =>
+    supabase.from('company_reviews')
+      .select('id, rating, comment, created_at, reviewer_name')
+      .eq('company_id', id)
+      .order('created_at', { ascending: false }).order('id')
+      .range(offset, offset + pageSize).abortSignal(signal), [id]);
+  const { rows: reviews, loading: loadingReviews, failed, hasMore, loadMore } = usePagedRows<PublicReview>(fetchReviews);
 
   useEffect(() => {
-    if (!id) return;
-    let alive = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     (async () => {
-      const [compRes, revRes] = await Promise.all([
-        supabase.from('companies').select('*, category:categories(name, slug, icon)').eq('id', id).maybeSingle(),
-        supabase
-          .from('reviews')
-          .select('*, customer:profiles!reviews_customer_id_fkey(full_name)')
-          .eq('company_id', id)
-          .order('created_at', { ascending: false }),
-      ]);
-      if (!alive) return;
-      if (compRes.error || !compRes.data) setNotFound(true);
-      else setCompany(compRes.data as Company);
-      setReviews((revRes.data as Review[]) ?? []);
+      const { data, error } = await supabase.from('companies')
+        .select('*, category:categories(name, slug, icon)').eq('id', id).abortSignal(signal).maybeSingle();
+      if (signal.aborted) return;
+      if (error && error.code !== '22P02') setLoadError(true);
+      setCompany(data as Company | null);
       setLoading(false);
+
+      // One page already contains every rating for smaller profiles.
+      if (data && data.review_count > pageSize) {
+        const result = await supabase.from('company_rating_counts').select('rating, total')
+          .eq('company_id', id).abortSignal(signal);
+        if (signal.aborted) return;
+        if (result.error) return setCountsError(true);
+        const totals = [0, 0, 0, 0, 0];
+        for (const row of result.data) totals[row.rating - 1] = row.total;
+        setCounts(totals);
+      }
     })();
-    return () => {
-      alive = false;
-    };
+    return () => controller.abort();
   }, [id]);
 
   if (loading) {
@@ -48,11 +66,11 @@ export function CompanyPage() {
     );
   }
 
-  if (notFound || !company) {
+  if (!company) {
     return (
       <div className="mx-auto max-w-4xl px-4 py-20 text-center">
-        <p className="text-lg font-semibold text-espresso-700">Company not found</p>
-        <Link to="/" className="mt-2 inline-block text-sm font-semibold text-amber-600 hover:text-amber-500">
+        <p className="text-lg font-semibold text-espresso-700">{loadError ? 'Could not load this company.' : 'Company not found'}</p>
+        <Link to={`/${search}#results`} className="mt-2 inline-block text-sm font-semibold text-amber-600 hover:text-amber-500">
           Back to search
         </Link>
       </div>
@@ -60,14 +78,18 @@ export function CompanyPage() {
   }
 
   const isOwner = user?.id === company.owner_id;
-  const dist = [0, 0, 0, 0, 0];
-  reviews.forEach((r) => {
-    if (r.rating >= 1 && r.rating <= 5) dist[r.rating - 1] += 1;
-  });
+  const websiteUrl = safeWebsiteUrl(company.website);
+  const dist = counts ?? (reviews.length === company.review_count
+    ? reviews.reduce((values, review) => {
+        values[review.rating - 1]++;
+        return values;
+      }, [0, 0, 0, 0, 0])
+    : null);
+  const ratingTotal = dist?.reduce((sum, n) => sum + n, 0) ?? 0;
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-8">
-      <Link to="/" className="text-sm font-medium text-espresso-500 hover:text-espresso-700">
+      <Link to={`/${search}#results`} className="text-sm font-medium text-espresso-500 hover:text-espresso-700">
         ← Back to search
       </Link>
 
@@ -80,9 +102,9 @@ export function CompanyPage() {
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="font-display text-3xl font-semibold text-espresso-900">{company.name}</h1>
-              {isOwner && (
+              {isOwner && profile?.role === 'provider' && (
                 <Link
-                  to="/dashboard/company/edit"
+                  to={`/dashboard/company/edit?id=${company.id}`}
                   className="rounded-full bg-peach-100 px-3 py-1 text-xs font-semibold text-espresso-700 hover:bg-peach-200"
                 >
                   Edit profile
@@ -95,9 +117,9 @@ export function CompanyPage() {
               <span className="font-semibold text-espresso-800">
                 {company.avg_rating ? Number(company.avg_rating).toFixed(1) : 'New'}
               </span>
-              <span className="text-espresso-400">({company.review_count} reviews)</span>
+              <span className="text-espresso-400">({company.review_count} {company.review_count === 1 ? 'review' : 'reviews'})</span>
               <span className="flex items-center gap-1">
-                <TrendingUp size={14} /> {company.deal_count} deals completed
+                <TrendingUp size={14} /> {company.deal_count} {company.deal_count === 1 ? 'deal' : 'deals'} completed
               </span>
               <span className="flex items-center gap-1">
                 <Users size={14} /> {company.num_partners} partners
@@ -110,9 +132,9 @@ export function CompanyPage() {
                   {[company.city, company.country].filter(Boolean).join(', ')}
                 </span>
               )}
-              {company.website && (
+              {websiteUrl && (
                 <a
-                  href={company.website}
+                  href={websiteUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex items-center gap-1 text-amber-600 hover:text-amber-500"
@@ -123,12 +145,14 @@ export function CompanyPage() {
               )}
             </div>
           </div>
-          <button
-            onClick={() => navigate('/requests/new', { state: { companyId: company.id } })}
-            className="shrink-0 rounded-full bg-amber-400 px-5 py-2.5 text-sm font-semibold text-espresso-700 shadow-sm transition hover:-translate-y-px hover:bg-amber-300"
-          >
-            Request a Proposal
-          </button>
+          {(!user || !profile || profile.role === 'customer') && (
+            <Link
+              to={company.category_id ? `/requests/new?category=${company.category_id}` : '/requests/new'}
+              className="shrink-0 rounded-full bg-amber-400 px-5 py-2.5 text-center text-sm font-semibold text-espresso-700 shadow-sm hover:bg-amber-300"
+            >
+              Post an open request
+            </Link>
+          )}
         </div>
 
         {company.description && <p className="mt-4 leading-relaxed text-espresso-600">{company.description}</p>}
@@ -154,7 +178,8 @@ export function CompanyPage() {
           <div className="mt-3">
             <Stars value={company.avg_rating} />
           </div>
-          <div className="mt-4 space-y-2">
+          {countsError && !dist && <p role="alert">Could not load rating counts.</p>}
+          {dist && <div className="mt-4 space-y-2">
             {[5, 4, 3, 2, 1].map((star) => (
               <div key={star} className="flex items-center gap-2 text-xs text-espresso-500">
                 <span className="flex w-8 items-center gap-0.5">
@@ -164,21 +189,23 @@ export function CompanyPage() {
                   <div
                     className="h-full rounded-full bg-amber-400 transition-all"
                     style={{
-                      width: `${reviews.length ? (dist[star - 1] / reviews.length) * 100 : 0}%`,
+                      width: `${ratingTotal ? (dist[star - 1] / ratingTotal) * 100 : 0}%`,
                     }}
                   />
                 </div>
                 <span className="w-4 text-right">{dist[star - 1]}</span>
               </div>
             ))}
-          </div>
+          </div>}
         </div>
 
         <div className="lg:col-span-2">
           <h2 className="font-semibold text-espresso-900">
-            Reviews {reviews.length > 0 && <span className="text-espresso-400">({reviews.length})</span>}
+            Reviews {company.review_count > 0 && <span className="text-espresso-400">({company.review_count})</span>}
           </h2>
-          {reviews.length === 0 ? (
+          {loadingReviews && !reviews.length ? (
+            <p role="status">Loading reviews…</p>
+          ) : !failed && !reviews.length ? (
             <div className="mt-3 rounded-2xl border border-dashed border-espresso-200 bg-cream-50 p-8 text-center">
               <p className="text-sm text-espresso-500">No reviews yet. Be the first after completing a deal.</p>
             </div>
@@ -189,10 +216,10 @@ export function CompanyPage() {
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <span className="flex h-8 w-8 items-center justify-center rounded-full bg-peach-100 text-sm font-bold text-espresso-600">
-                        {(r.customer?.full_name || 'C').charAt(0).toUpperCase()}
+                        {(r.reviewer_name || 'C').charAt(0).toUpperCase()}
                       </span>
                       <div>
-                        <p className="text-sm font-semibold text-espresso-800">{r.customer?.full_name || 'Customer'}</p>
+                        <p className="text-sm font-semibold text-espresso-800">{r.reviewer_name || 'Customer'}</p>
                         <Stars value={r.rating} size={12} />
                       </div>
                     </div>
@@ -205,8 +232,24 @@ export function CompanyPage() {
               ))}
             </div>
           )}
+          {failed && <p role="alert" className="text-sm text-red-700">Could not load reviews.</p>}
+          {(hasMore || failed) && (
+            <button type="button" className="mt-3 underline" disabled={loadingReviews} onClick={loadMore}>
+              {failed ? 'Try again' : loadingReviews ? 'Loading…' : 'Show more reviews'}
+            </button>
+          )}
         </div>
       </div>
     </div>
   );
+}
+
+function safeWebsiteUrl(value: string): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+  } catch {
+    return null;
+  }
 }

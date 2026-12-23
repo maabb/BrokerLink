@@ -1,45 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Building2, CheckCircle2, FileText, Loader2, ShieldCheck, Star, Users } from 'lucide-react';
+import { pageSize, usePagedRows } from '@/lib/usePagedRows';
 import { supabase } from '@/lib/supabase';
-import { useAuth } from '@/lib/auth';
-import type { Company, Deal, Profile, Review, ServiceRequest } from '@/lib/types';
+import { useAuth } from '@/lib/useAuth';
+import type { Company, Deal, Profile, Review } from '@/lib/types';
 
 export function AdminPage() {
   const { user, profile, loading: authLoading } = useAuth();
-  const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [companies, setCompanies] = useState<Company[]>([]);
-  const [requests, setRequests] = useState<ServiceRequest[]>([]);
-  const [deals, setDeals] = useState<Deal[]>([]);
-  const [reviews, setReviews] = useState<Review[]>([]);
-  const [loading, setLoading] = useState(true);
+  if (authLoading) return null;
 
-  useEffect(() => {
-    if (!user) return;
-    let alive = true;
-    (async () => {
-      const [pRes, cRes, rRes, dRes, revRes] = await Promise.all([
-        supabase.from('profiles').select('*').order('created_at', { ascending: false }),
-        supabase.from('companies').select('*, category:categories(name)').order('created_at', { ascending: false }),
-        supabase.from('service_requests').select('*').order('created_at', { ascending: false }),
-        supabase.from('deals').select('*, company:companies(id, name)').order('created_at', { ascending: false }).limit(20),
-        supabase.from('reviews').select('*').order('created_at', { ascending: false }).limit(20),
-      ]);
-      if (!alive) return;
-      setProfiles((pRes.data as Profile[]) ?? []);
-      setCompanies((cRes.data as Company[]) ?? []);
-      setRequests((rRes.data as ServiceRequest[]) ?? []);
-      setDeals((dRes.data as Deal[]) ?? []);
-      setReviews((revRes.data as Review[]) ?? []);
-      setLoading(false);
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [user]);
-
-  if (authLoading || !user) return null;
-
-  if (profile && profile.role !== 'admin') {
+  if (!user || profile?.role !== 'admin') {
     return (
       <div className="mx-auto max-w-md px-4 py-16 text-center">
         <ShieldCheck className="mx-auto h-10 w-10 text-espresso-300" />
@@ -49,9 +19,68 @@ export function AdminPage() {
     );
   }
 
+  return <AdminPortal key={user.id} />;
+}
+
+type RecentDeal = Pick<Deal, 'id' | 'created_at' | 'company'>;
+type RecentReview = Pick<Review, 'id' | 'rating' | 'comment' | 'created_at'>;
+type AdminCompany = Pick<Company, 'id' | 'name' | 'deal_count' | 'avg_rating' | 'review_count' | 'created_at'> & {
+  category: { name: string } | null;
+};
+
+function fetchCompanies({ offset }: { offset: number }, signal: AbortSignal) {
+  return supabase.from('companies')
+    .select('id, name, deal_count, avg_rating, review_count, created_at, category:categories(name)',
+      { count: offset ? undefined : 'exact' })
+    .order('created_at', { ascending: false }).order('id')
+    .range(offset, offset + pageSize).abortSignal(signal)
+    .overrideTypes<AdminCompany[], { merge: false }>();
+}
+
+function AdminPortal() {
+  const { rows: companies, total, loading: loadingCompanies, hasMore, loadMore, failed } = usePagedRows<AdminCompany>(fetchCompanies);
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [totals, setTotals] = useState({ requests: 0, open: 0, deals: 0, reviews: 0 });
+  const [deals, setDeals] = useState<RecentDeal[]>([]);
+  const [reviews, setReviews] = useState<RecentReview[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    (async () => {
+      const [pRes, rRes, openRes, dRes, revRes] = await Promise.all([
+        supabase.rpc('admin_get_profiles').abortSignal(signal),
+        supabase.from('service_requests').select('id', { head: true, count: 'exact' }).abortSignal(signal),
+        supabase.from('service_requests').select('id', { head: true, count: 'exact' }).eq('status', 'open').abortSignal(signal),
+        supabase.from('deals')
+          .select('id, created_at, company:companies(id, name)', { count: 'exact' })
+          .order('created_at', { ascending: false }).order('id').limit(20).abortSignal(signal)
+          .overrideTypes<RecentDeal[], { merge: false }>(),
+        supabase.from('reviews')
+          .select('id, rating, comment, created_at', { count: 'exact' })
+          .order('created_at', { ascending: false }).order('id').limit(20).abortSignal(signal),
+      ]);
+      if (signal.aborted) return;
+      setError(Boolean(pRes.error || rRes.error || openRes.error || dRes.error || revRes.error));
+      setProfiles((pRes.data as Profile[]) ?? []);
+      setTotals({
+        requests: rRes.count ?? 0,
+        open: openRes.count ?? 0,
+        deals: dRes.count ?? 0,
+        reviews: revRes.count ?? 0,
+      });
+      setDeals(dRes.data ?? []);
+      setReviews(revRes.data ?? []);
+      setLoading(false);
+    })();
+    return () => controller.abort();
+  }, [reload]);
+
   const customers = profiles.filter((p) => p.role === 'customer').length;
   const providers = profiles.filter((p) => p.role === 'provider').length;
-  const openRequests = requests.filter((r) => r.status === 'open').length;
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-8">
@@ -65,7 +94,16 @@ export function AdminPage() {
         </div>
       </div>
 
-      {loading ? (
+      {error ? (
+        <div className="mt-8 text-center">
+          <p role="alert">Could not load the admin portal.</p>
+          <button type="button" className="mt-2 underline" onClick={() => {
+            setError(false);
+            setLoading(true);
+            setReload((n) => n + 1);
+          }}>Try again</button>
+        </div>
+      ) : loading ? (
         <div className="mt-12 flex justify-center">
           <Loader2 className="h-8 w-8 animate-spin text-amber-500" />
         </div>
@@ -76,11 +114,11 @@ export function AdminPage() {
             <StatCard label="Registered users" value={profiles.length} icon={<Users size={18} />} />
             <StatCard label="Customers" value={customers} icon={<Users size={18} />} />
             <StatCard label="Service providers" value={providers} icon={<Building2 size={18} />} />
-            <StatCard label="Companies listed" value={companies.length} icon={<Building2 size={18} />} />
-            <StatCard label="Service requests" value={requests.length} icon={<FileText size={18} />} />
-            <StatCard label="Open requests" value={openRequests} icon={<FileText size={18} />} />
-            <StatCard label="Deals completed" value={deals.length} icon={<CheckCircle2 size={18} />} />
-            <StatCard label="Reviews posted" value={reviews.length} icon={<Star size={18} />} />
+            <StatCard label="Companies listed" value={total ?? (failed ? 'Unavailable' : '…')} icon={<Building2 size={18} />} />
+            <StatCard label="Service requests" value={totals.requests} icon={<FileText size={18} />} />
+            <StatCard label="Open requests" value={totals.open} icon={<FileText size={18} />} />
+            <StatCard label="Deals completed" value={totals.deals} icon={<CheckCircle2 size={18} />} />
+            <StatCard label="Reviews posted" value={totals.reviews} icon={<Star size={18} />} />
           </div>
 
           {/* Users */}
@@ -121,7 +159,9 @@ export function AdminPage() {
           {/* Companies */}
           <section className="mt-10">
             <h2 className="font-display text-xl font-semibold text-espresso-900">Companies</h2>
-            {companies.length === 0 ? (
+            {loadingCompanies && !companies.length ? (
+              <p role="status">Loading companies…</p>
+            ) : !companies.length && !failed ? (
               <p className="mt-3 rounded-2xl border border-dashed border-espresso-200 bg-cream-50 p-8 text-center text-sm text-espresso-500">
                 No companies listed yet.
               </p>
@@ -152,6 +192,12 @@ export function AdminPage() {
                   </tbody>
                 </table>
               </div>
+            )}
+            {failed && <p role="alert" className="mt-3">Could not load companies.</p>}
+            {(failed || hasMore) && (
+              <button type="button" className="mt-3 underline" disabled={loadingCompanies} onClick={loadMore}>
+                {failed ? 'Try again' : loadingCompanies ? 'Loading…' : 'Show more companies'}
+              </button>
             )}
           </section>
 
@@ -205,7 +251,7 @@ export function AdminPage() {
   );
 }
 
-function StatCard({ label, value, icon }: { label: string; value: number; icon: React.ReactNode }) {
+function StatCard({ label, value, icon }: { label: string; value: number | string; icon: React.ReactNode }) {
   return (
     <div className="flex items-center gap-3 rounded-2xl border border-espresso-100 bg-cream-50 p-5 shadow-sm">
       <span className="flex h-10 w-10 items-center justify-center rounded-full bg-peach-100 text-espresso-600">{icon}</span>

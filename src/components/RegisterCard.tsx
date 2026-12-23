@@ -1,38 +1,43 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useId, useState } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Building2, Loader2, Search } from 'lucide-react';
+import { returnPath } from '@/lib/redirect';
 import { supabase } from '@/lib/supabase';
-import { useAuth } from '@/lib/auth';
 
 export function RegisterCard({ onDone }: { onDone?: () => void }) {
-  const { refreshProfile } = useAuth();
+  const prefix = useId();
   const navigate = useNavigate();
+  const { state } = useLocation();
+  const [params] = useSearchParams();
 
-  const [role, setRole] = useState<'customer' | 'provider'>('customer');
+  const [role, setRole] = useState<'customer' | 'provider'>(params.get('role') === 'provider' ? 'provider' : 'customer');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError('');
+    setNotice('');
+    if (!fullName.trim()) return setError('Enter your full name.');
     setBusy(true);
     try {
-      const { data, error: signUpErr } = await supabase.auth.signUp({ email, password });
+      const { data, error: signUpErr } = await supabase.auth.signUp({
+        email,
+        password,
+        options: { data: { full_name: fullName.trim(), role } },
+      });
       if (signUpErr) throw signUpErr;
+      if (!data.session) {
+        setNotice('Check your email to confirm your account, then sign in.');
+        return;
+      }
       if (data.user) {
-        const { error: pErr } = await supabase.from('profiles').insert({
-          id: data.user.id,
-          email,
-          full_name: fullName,
-          role,
-        });
-        if (pErr) throw pErr;
-        await refreshProfile();
         onDone?.();
-        navigate(role === 'provider' ? '/dashboard/company/new' : '/');
+        navigate(role === 'provider' ? '/dashboard/company/new' : returnPath(state), { replace: true });
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
@@ -48,15 +53,16 @@ export function RegisterCard({ onDone }: { onDone?: () => void }) {
           <UserPlusIcon />
         </span>
         <div>
-          <h2 className="font-display text-2xl font-semibold text-espresso-900">Create your account</h2>
+          <h1 className="font-display text-2xl font-semibold text-espresso-900">Create your account</h1>
           <p className="text-sm text-espresso-500">Join BrokerLink for free</p>
         </div>
       </div>
 
       <form onSubmit={handleSubmit} className="mt-6 space-y-4">
         <div>
-          <label className="block text-sm font-medium text-espresso-700">Full name</label>
+          <label htmlFor={prefix + '-name'} className="block text-sm font-medium text-espresso-700">Full name</label>
           <input
+            id={prefix + '-name'}
             value={fullName}
             onChange={(e) => setFullName(e.target.value)}
             required
@@ -64,8 +70,9 @@ export function RegisterCard({ onDone }: { onDone?: () => void }) {
           />
         </div>
         <div>
-          <label className="block text-sm font-medium text-espresso-700">Email</label>
+          <label htmlFor={prefix + '-email'} className="block text-sm font-medium text-espresso-700">Email</label>
           <input
+            id={prefix + '-email'}
             type="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
@@ -74,8 +81,9 @@ export function RegisterCard({ onDone }: { onDone?: () => void }) {
           />
         </div>
         <div>
-          <label className="block text-sm font-medium text-espresso-700">Password</label>
+          <label htmlFor={prefix + '-password'} className="block text-sm font-medium text-espresso-700">Password</label>
           <input
+            id={prefix + '-password'}
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
@@ -105,7 +113,8 @@ export function RegisterCard({ onDone }: { onDone?: () => void }) {
           </div>
         </div>
 
-        {error && <p className="text-sm text-red-700">{error}</p>}
+        {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+        {notice && <p role="status" className="text-sm text-amber-700">{notice}</p>}
 
         <button
           type="submit"
@@ -116,6 +125,12 @@ export function RegisterCard({ onDone }: { onDone?: () => void }) {
           Create Account
         </button>
       </form>
+      <p className="mt-4 text-center text-sm text-espresso-500">
+        Already have an account?{' '}
+        <Link to="/login" state={state} onClick={onDone} className="font-semibold text-amber-600 hover:text-amber-500">
+          Sign in
+        </Link>
+      </p>
     </div>
   );
 }
@@ -147,6 +162,7 @@ export function RoleCard({
   return (
     <button
       type="button"
+      aria-pressed={active}
       onClick={onClick}
       className={`rounded-xl border-2 p-3 text-left transition ${
         active

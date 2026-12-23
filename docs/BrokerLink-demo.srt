@@ -1,0 +1,90 @@
+1
+00:00:00,300 --> 00:00:07,929
+On BrokerLink, a customer can find a service
+provider, compare proposals, and leave a review.
+
+2
+00:00:07,929 --> 00:00:11,866
+Let's follow a bakery looking for a new website.
+
+3
+00:00:12,860 --> 00:00:15,029
+We start with the provider.
+
+4
+00:00:15,029 --> 00:00:22,502
+Juniper Web Studio publishes a company profile,
+with its location and the services it offers.
+
+5
+00:00:23,500 --> 00:00:26,806
+Now the bakery owner searches for Juniper.
+
+6
+00:00:26,806 --> 00:00:33,262
+A customer can also search by service or city, and
+narrow the results by category.
+
+7
+00:00:34,260 --> 00:00:41,434
+On the company page, the customer can check the
+studio's experience, services and reviews.
+
+8
+00:00:41,434 --> 00:00:46,216
+Choosing an open request carries the category into
+the form.
+
+9
+00:00:47,220 --> 00:00:52,480
+The bakery needs online orders and a menu that
+works on phones.
+
+10
+00:00:52,480 --> 00:00:55,570
+The budget is twelve hundred dollars.
+
+11
+00:00:55,570 --> 00:00:59,661
+All signed in providers can see the open request.
+
+12
+00:01:00,660 --> 00:01:08,273
+Back on the provider dashboard, Juniper offers a
+two week turnaround for nine hundred and fifty
+dollars.
+
+13
+00:01:08,273 --> 00:01:12,226
+The customer can compare this quote with other
+offers.
+
+14
+00:01:13,220 --> 00:01:18,277
+The bakery owner checks the price and terms, then
+accepts.
+
+15
+00:01:18,277 --> 00:01:22,550
+BrokerLink records a deal and closes the request.
+
+16
+00:01:22,550 --> 00:01:25,776
+The parties arrange payment directly.
+
+17
+00:01:26,780 --> 00:01:33,906
+After working with the studio, the customer
+selects five stars and describes the experience.
+
+18
+00:01:33,906 --> 00:01:37,856
+Only the customer on this deal can post its
+review.
+
+19
+00:01:38,860 --> 00:01:47,222
+The new review and the updated deal count are now
+visible on Juniper's public profile, ready for the
+next customer.
+

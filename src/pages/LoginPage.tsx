@@ -1,12 +1,13 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useLocation } from 'react-router-dom';
 import { Loader2, LogIn } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { useAuth } from '@/lib/auth';
+import { returnPath } from '@/lib/redirect';
+import { useAuth } from '@/lib/useAuth';
 
 export function LoginPage() {
-  const { refreshProfile } = useAuth();
-  const navigate = useNavigate();
+  const { user, profile } = useAuth();
+  const { state } = useLocation();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -18,12 +19,8 @@ export function LoginPage() {
     setError('');
     setBusy(true);
     try {
-      const { data, error: signInErr } = await supabase.auth.signInWithPassword({ email, password });
+      const { error: signInErr } = await supabase.auth.signInWithPassword({ email, password });
       if (signInErr) throw signInErr;
-      if (data.user) {
-        await refreshProfile();
-        navigate('/');
-      }
     } catch (err) {
       setError(
         err instanceof Error && err.message.includes('Invalid login')
@@ -35,6 +32,10 @@ export function LoginPage() {
     } finally {
       setBusy(false);
     }
+  }
+
+  if (user) {
+    return <Navigate to={profile ? returnPath(state) : '/register'} state={state} replace />;
   }
 
   return (
@@ -52,8 +53,9 @@ export function LoginPage() {
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           <div>
-            <label className="block text-sm font-medium text-espresso-700">Email</label>
+            <label htmlFor="login-email" className="block text-sm font-medium text-espresso-700">Email</label>
             <input
+              id="login-email"
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -62,8 +64,9 @@ export function LoginPage() {
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-espresso-700">Password</label>
+            <label htmlFor="login-password" className="block text-sm font-medium text-espresso-700">Password</label>
             <input
+              id="login-password"
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -86,7 +89,7 @@ export function LoginPage() {
 
         <p className="mt-4 text-center text-sm text-espresso-500">
           New to BrokerLink?{' '}
-          <Link to="/register" className="font-semibold text-amber-600 hover:text-amber-500">
+          <Link to="/register" state={state} className="font-semibold text-amber-600 hover:text-amber-500">
             Create an account
           </Link>
         </p>
